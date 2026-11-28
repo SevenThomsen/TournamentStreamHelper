@@ -851,44 +851,11 @@ class TSHThumbnailSettingsWidget(QDockWidget):
             cbType.addItem(types_localised[i], types[i])
 
     def getFontPaths(self):
-        font_paths = QStandardPaths.standardLocations(
-            QStandardPaths.FontsLocation)
-        if sys.platform == "win32":
-            font_paths.append(
-                f"{os.getenv('LOCALAPPDATA')}\\Microsoft\\Windows\\Fonts")
-
-        unloadable = []
-        family_to_path = {}
-
-        db = QFontDatabase
-        for fpath in font_paths:  # go through all font paths
-            if os.path.exists(fpath):
-                # go through all files at each path
-                for root, dirs, files in os.walk(fpath):
-                    for file in files:
-                        if not file.lower().endswith((".ttf", ".otf", ".ttc")):
-                            continue
-                        path = os.path.join(root, file)
-
-                        idx = db.addApplicationFont(path)  # add font path
-
-                        if idx < 0:
-                            # font wasn't loaded if idx is -1
-                            unloadable.append(path)
-                        else:
-                            names = db.applicationFontFamilies(
-                                idx)  # load back font family name
-
-                            for n in names:
-                                if n in family_to_path:
-                                    family_to_path[n].append(path)
-                                else:
-                                    family_to_path[n] = [path]
-                            # this isn't a 1:1 mapping, for example
-                            # 'C:/Windows/Fonts/HTOWERT.TTF' (regular) and
-                            # 'C:/Windows/Fonts/HTOWERTI.TTF' (italic) are different
-                            # but applicationFontFamilies will return 'High Tower Text' for both
-        return unloadable, family_to_path
+        # System fonts are already registered in QFontDatabase; calling
+        # addApplicationFont() on every .ttf/.otf/.ttc file maps/loads gigabytes
+        # of font binaries into Qt memory unnecessarily.
+        family_to_path = {family: [] for family in QFontDatabase.families()}
+        return [], family_to_path
 
     # re-generate preview
     def GeneratePreview(self, manual=False):

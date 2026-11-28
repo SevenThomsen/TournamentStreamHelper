@@ -171,29 +171,29 @@ class TSHControllerHelper(QObject):
                 data["simple_icon_path"] = self.controller_list[c].get("simple_icon_path")
                 data["category_icon_path"] = self.controller_list[c].get("category_icon_path")
                 if data["icon_path"]:
-                    item.setIcon(QIcon(QPixmap.fromImage(QImage(data["icon_path"])))
-                    )
-                    width, height = QImage(data["icon_path"]).width(), QImage(data["icon_path"]).height()
+                    img = QImage(data["icon_path"])
                     data["icon_dimensions"] = {
-                        "x": int(width),
-                        "y": int(height)
+                        "x": int(img.width()),
+                        "y": int(img.height())
                     }
+                    item.setIcon(QIcon(QPixmap.fromImage(
+                        img.scaled(32, 32, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))))
                 else:
                     item.setIcon(QIcon(QPixmap.fromImage(QImage('./assets/icons/cancel.svg')))
                     )
                 
                 if data["simple_icon_path"]:
-                    width, height = QImage(data["simple_icon_path"]).width(), QImage(data["simple_icon_path"]).height()
+                    size = QImageReader(data["simple_icon_path"]).size()
                     data["simple_icon_dimensions"] = {
-                        "x": int(width),
-                        "y": int(height)
+                        "x": int(size.width()),
+                        "y": int(size.height())
                     }
 
                 if data["category_icon_path"]:
-                    width, height = QImage(data["category_icon_path"]).width(), QImage(data["category_icon_path"]).height()
+                    size = QImageReader(data["category_icon_path"]).size()
                     data["category_icon_dimensions"] = {
-                        "x": int(width),
-                        "y": int(height)
+                        "x": int(size.width()),
+                        "y": int(size.height())
                     }
 
                 if self.controller_list[c].get("name") != c:
