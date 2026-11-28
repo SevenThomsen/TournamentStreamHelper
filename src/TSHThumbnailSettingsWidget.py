@@ -588,8 +588,12 @@ class TSHThumbnailSettingsWidget(QDockWidget):
         )
         self.selectFontPlayer.blockSignals(True)
         self.selectTypeFontPlayer.blockSignals(True)
-        self.selectFontPlayer.setCurrentIndex(
-            self.selectFontPlayer.findText(playerFont.get("name")))
+        idx = self.selectFontPlayer.findText(playerFont.get("name"))
+        if idx < 0:
+            playerFont = {"name": "Roboto Condensed", "type": "Bold", "fontPath": "Bold"}
+            SettingsManager.Set("thumbnail_config.player_font", playerFont)
+            idx = self.selectFontPlayer.findText("Roboto Condensed")
+        self.selectFontPlayer.setCurrentIndex(idx)
         self.SetTypeFont(0, self.selectFontPlayer, self.selectTypeFontPlayer)
         self.selectTypeFontPlayer.setCurrentIndex(
             self.selectTypeFontPlayer.findData(playerFont.get("type")))
@@ -607,8 +611,12 @@ class TSHThumbnailSettingsWidget(QDockWidget):
         )
         self.selectFontPhase.blockSignals(True)
         self.selectTypeFontPhase.blockSignals(True)
-        self.selectFontPhase.setCurrentIndex(
-            self.selectFontPhase.findText(phaseFont.get("name")))
+        idx = self.selectFontPhase.findText(phaseFont.get("name"))
+        if idx < 0:
+            phaseFont = {"name": "Roboto Condensed", "type": "Bold", "fontPath": "Bold"}
+            SettingsManager.Set("thumbnail_config.phase_font", phaseFont)
+            idx = self.selectFontPhase.findText("Roboto Condensed")
+        self.selectFontPhase.setCurrentIndex(idx)
         self.SetTypeFont(1, self.selectFontPhase, self.selectTypeFontPhase)
         self.selectTypeFontPhase.setCurrentIndex(
             self.selectTypeFontPhase.findData(phaseFont.get("type")))
@@ -854,7 +862,13 @@ class TSHThumbnailSettingsWidget(QDockWidget):
         # System fonts are already registered in QFontDatabase; calling
         # addApplicationFont() on every .ttf/.otf/.ttc file maps/loads gigabytes
         # of font binaries into Qt memory unnecessarily.
-        family_to_path = {family: [] for family in QFontDatabase.families()}
+        # Filter out non-scalable legacy bitmap/.FON fonts (e.g. Roman, Modern,
+        # Script, Fixedsys) which crash Qt's path/text rendering in thumbnails.
+        family_to_path = {
+            family: []
+            for family in QFontDatabase.families()
+            if QFontDatabase.isScalable(family) and not QFontDatabase.isPrivateFamily(family)
+        }
         return [], family_to_path
 
     # re-generate preview
