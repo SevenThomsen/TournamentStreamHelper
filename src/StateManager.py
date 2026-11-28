@@ -225,11 +225,7 @@ class StateManager:
         # When the diff couldn't be computed we still export, so that
         # program_state.json keeps tracking the live state.
         if diff is None or len(diff) > 0:
-            exportThread = threading.Thread(
-                target=partial(ExportAll, ref_diff=diff if diff is not None else {}))
-            StateManager.threads.append(exportThread)
-            exportThread.start()
-
+            ExportAll(ref_diff=diff if diff is not None else {})
             for t in StateManager.threads:
                 t.join()
 

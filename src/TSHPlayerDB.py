@@ -26,6 +26,9 @@ class TSHPlayerDB:
     model: QStandardItemModel = None
     webServer = None
     modelLock = Lock()
+    _stock_icon_cache = {}
+    _cached_game_codename = None
+    _cancel_icon = None
     fieldnames = ["prefix", "gamerTag", "name", "twitter",
                 "country_code", "state_code", "mains", "pronoun", "custom_textbox", "controller"] # Used for filtering what we save locally
 
@@ -200,23 +203,34 @@ class TSHPlayerDB:
         return None
 
     @staticmethod
+    def _get_stock_icon(char_name, skin_idx, cancel_icon):
+        key = (char_name, skin_idx)
+        cached = TSHPlayerDB._stock_icon_cache.get(key)
+        if cached is not None:
+            return cached
+        path = TSHGameAssetManager.instance.stockIcons.get(char_name, {}).get(skin_idx)
+        if not path:
+            return cancel_icon
+        icon = QIcon(QPixmap.fromImage(
+            QImage(path).scaledToWidth(32, Qt.TransformationMode.SmoothTransformation)))
+        TSHPlayerDB._stock_icon_cache[key] = icon
+        return icon
+
+    @staticmethod
     @gui_thread_sync
     def SetupModel():
         with TSHPlayerDB.modelLock:
             TSHPlayerDB.model = QStandardItemModel()
 
-            cancelIcon = QIcon(QPixmap.fromImage(QImage("./assets/icons/cancel.svg").scaledToWidth(
-                32, Qt.TransformationMode.SmoothTransformation)))
+            current_game = TSHGameAssetManager.instance.selectedGame.get("codename")
+            if current_game != TSHPlayerDB._cached_game_codename:
+                TSHPlayerDB._stock_icon_cache.clear()
+                TSHPlayerDB._cached_game_codename = current_game
 
-            charIcons = {}
-
-            stock_icons = {k: dict(v) for k, v in TSHGameAssetManager.instance.stockIcons.items()}
-            for char, skins in stock_icons.items():
-                charIcons[char] = {}
-                for skin, path in skins.items():
-                    charIcons[char][skin] = QIcon(QPixmap.fromImage(
-                        QImage(path).scaledToWidth(
-                            32, Qt.TransformationMode.SmoothTransformation)))
+            if TSHPlayerDB._cancel_icon is None:
+                TSHPlayerDB._cancel_icon = QIcon(QPixmap.fromImage(QImage("./assets/icons/cancel.svg").scaledToWidth(
+                    32, Qt.TransformationMode.SmoothTransformation)))
+            cancelIcon = TSHPlayerDB._cancel_icon
 
             for player in TSHPlayerDB.database.values():
                 if player is not None:
@@ -260,15 +274,10 @@ class TSHPlayerDB:
 
                                     if playerMains[0][0] in TSHGameAssetManager.instance.characters.keys():
                                         character = playerMains[0]
-
-                                        assets = charIcons
-
-                                        if assets == None:
-                                            assets = {}
-
-                                        if assets.get(character[0], {}).get(int(playerMains[0][1]), None):
-                                            item.setIcon(assets.get(character[0], {}).get(
-                                                int(playerMains[0][1]), None))
+                                        icon = TSHPlayerDB._get_stock_icon(
+                                            character[0], int(playerMains[0][1]), cancelIcon)
+                                        if icon:
+                                            item.setIcon(icon)
 
                         item.setData(player, Qt.ItemDataRole.UserRole)
 
@@ -283,20 +292,15 @@ class TSHPlayerDB:
     @staticmethod
     def SaveDB():
         try:
-            player_list = []
+            allowed = set(TSHPlayerDB.fieldnames)
+            player_list = [
+                {k: v for k, v in player.items() if k in allowed}
+                for player in TSHPlayerDB.database.values()
+                if player is not None
+            ]
 
-            for player in TSHPlayerDB.database.values():
-                if player is not None:
-                    playerData = deep_clone(player)
-
-                    for key in deepcopy(list(playerData.keys())):
-                        if key not in TSHPlayerDB.fieldnames:
-                            del playerData[key]
-
-                    player_list.append(playerData)
-
-            with open('./user_data/local_players.json', 'wt', encoding="utf-8") as outfile:
-                outfile.write(json.dumps(player_list, indent=2))
+            with open('./user_data/local_players.json', 'wb') as outfile:
+                outfile.write(orjson.dumps(player_list, option=orjson.OPT_INDENT_2))
         except Exception as e:
             logger.error(traceback.format_exc())
 

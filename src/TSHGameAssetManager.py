@@ -52,6 +52,26 @@ class TSHGameAssetManager(QObject):
 
         self.skinLoaderLock = QMutex()
         self._pending_game = None
+        self._dir_list_cache = {}
+        self._char_skin_files_cache = {}
+        self._variant_icon_config_cache = {}
+        self._sgg_characters_loaded = False
+        self._skin_icons_loaded = set()
+        self._skin_load_data = {}
+
+    def _list_dir_cached(self, path):
+        cached = self._dir_list_cache.get(path)
+        if cached is None:
+            cached = sorted(os.listdir(path))
+            self._dir_list_cache[path] = cached
+        return cached
+
+    def _clear_asset_caches(self):
+        self._dir_list_cache.clear()
+        self._char_skin_files_cache.clear()
+        self._variant_icon_config_cache.clear()
+        self._skin_icons_loaded.clear()
+        self._skin_load_data.clear()
 
     def UiMounted(self):
         self.DownloadStartGGCharacters()
@@ -78,6 +98,7 @@ class TSHGameAssetManager(QObject):
                             './assets/characters.json.tmp',
                             './assets/characters.json'
                         )
+                        self.parent()._sgg_characters_loaded = False
 
                         logger.info("startgg characters file updated")
                     except:
@@ -311,6 +332,7 @@ class TSHGameAssetManager(QObject):
 
                     logger.info("Changed to game: "+game)
 
+                    self.parent()._clear_asset_caches()
                     self.parent().CopyCSS(game_dir)
 
                     gameObj = self.parent().games.get(game, {})
@@ -334,8 +356,8 @@ class TSHGameAssetManager(QObject):
 
                         assetsObj = gameObj.get(
                             "assets", {}).get(assetsKey, None) or {}
-                        asset_dir_path = './user_data/games/'+game_dir+'/'+assetsKey if assetsKey else ''
-                        files = sorted(os.listdir(asset_dir_path)) if asset_dir_path and os.path.isdir(asset_dir_path) else []
+                        files = self.parent()._list_dir_cached(
+                            './user_data/games/'+game_dir+'/'+assetsKey) if assetsKey else []
 
                         self.parent().stockIcons = {}
 
@@ -379,8 +401,8 @@ class TSHGameAssetManager(QObject):
                             for assetsKey in list(gameObj["assets"].keys()):
                                 asset = gameObj["assets"][assetsKey]
 
-                                files = sorted(os.listdir(
-                                    './user_data/games/'+game_dir+'/'+assetsKey))
+                                files = self.parent()._list_dir_cached(
+                                    './user_data/games/'+game_dir+'/'+assetsKey)
 
                                 pattern = re.compile(f'({asset.get("prefix", "")})({self.parent().characters[c].get("codename")})({asset.get("postfix", "")})([0-9]*)\\.([A-Za-z0-9]+)')
                                 filteredFiles = \
@@ -649,6 +671,7 @@ class TSHGameAssetManager(QObject):
 
                     logger.info("Changed to game: "+game)
 
+                    self.parent._clear_asset_caches()
                     self.parent.CopyCSS(game_dir)
 
                     gameObj = self.parent.games.get(game, {})
@@ -672,8 +695,8 @@ class TSHGameAssetManager(QObject):
 
                         assetsObj = gameObj.get(
                             "assets", {}).get(assetsKey, None) or {}
-                        asset_dir_path = './user_data/games/'+game_dir+'/'+assetsKey if assetsKey else ''
-                        files = sorted(os.listdir(asset_dir_path)) if asset_dir_path and os.path.isdir(asset_dir_path) else []
+                        files = self.parent._list_dir_cached(
+                            './user_data/games/'+game_dir+'/'+assetsKey) if assetsKey else []
 
                         self.parent.stockIcons = {}
 
@@ -716,8 +739,8 @@ class TSHGameAssetManager(QObject):
                             for assetsKey in list(gameObj["assets"].keys()):
                                 asset = gameObj["assets"][assetsKey]
 
-                                files = sorted(os.listdir(
-                                    './user_data/games/'+game_dir+'/'+assetsKey))
+                                files = self.parent._list_dir_cached(
+                                    './user_data/games/'+game_dir+'/'+assetsKey)
 
                                 pattern = re.compile(f'({asset.get("prefix", "")})({self.parent().characters[c].get("codename")})({asset.get("postfix", "")})([0-9]*)\\.([A-Za-z0-9]+)')
                                 filteredFiles = \
@@ -962,19 +985,22 @@ class TSHGameAssetManager(QObject):
             self.assetsLoader.run(mods_active=mods_active, mods_reload_mode=mods_reload_mode)
 
         # Setup startgg character id to character name
-        try:
-            sggcharacters = orjson.loads(open('./assets/characters.json', 'rb').read())
-        except Exception as e:
-            logger.error(f"JSON error in ./assets/characters.json: {e}")
-            self.signals.json_error.emit(
-                QApplication.translate("app", "Invalid JSON file"),
-                f"./assets/characters.json\n\n{e}",
-            )
-            sggcharacters = {}
-        self.startgg_id_to_character = {}
+        if not self._sgg_characters_loaded:
+            try:
+                with open('./assets/characters.json', 'rb') as f:
+                    sggcharacters = orjson.loads(f.read())
+                self._sgg_characters_loaded = True
+            except Exception as e:
+                logger.error(f"JSON error in ./assets/characters.json: {e}")
+                self.signals.json_error.emit(
+                    QApplication.translate("app", "Invalid JSON file"),
+                    f"./assets/characters.json\n\n{e}",
+                )
+                sggcharacters = {}
+            self.startgg_id_to_character = {}
 
-        for c in sggcharacters.get("entities", {}).get("character", []):
-            self.startgg_id_to_character[str(c.get("id"))] = c
+            for c in sggcharacters.get("entities", {}).get("character", []):
+                self.startgg_id_to_character[str(c.get("id"))] = c
 
         # self.programState["asset_path"] = self.selectedGame.get("path")
         # self.programState["game"] = game
@@ -1067,12 +1093,9 @@ class TSHGameAssetManager(QObject):
                         self.stageModel.appendRow(item)
                         self.stageModelWithBlank.appendRow(item_with_blank)
 
-                worker = Worker(self.LoadStageImage, *[stage[1], item])
-                worker_blank = Worker(self.LoadStageImage, *[stage[1], item_with_blank])
+                worker = Worker(self.LoadStageImage, *[stage[1], [item, item_with_blank]])
                 worker.signals.result.connect(self.LoadStageImageComplete)
-                worker_blank.signals.result.connect(self.LoadStageImageComplete)
                 self.threadpool.start(worker)
-                self.threadpool.start(worker_blank)
             self.stageModelWithBlank.sort(0)
             StateManager.Set("game.stages", {
                 v.get("codename"): v
@@ -1082,40 +1105,33 @@ class TSHGameAssetManager(QObject):
         except:
             logger.error(traceback.format_exc())
 
-    def LoadStageImage(self, stage, item, progress_callback, cancel_event):
+    def LoadStageImage(self, stage, items, progress_callback, cancel_event):
         try:
             if stage.get("path") and os.path.exists(stage.get("path")):
-                img = Image.open(stage.get("path"))
-
-                resizeMultiplier = 1
-
-                if img.width > img.height:
-                    resizeMultiplier = 64/img.width
-                else:
-                    resizeMultiplier = 64/img.height
-
-                img = img.resize((int(img.width*resizeMultiplier),
-                                 int(img.height*resizeMultiplier)), Image.BILINEAR)
-
-                img = img.convert("RGBA")
-                data = img.tobytes("raw", "RGBA")
-                qimg = QImage(
-                    data, img.size[0], img.size[1], QImage.Format.Format_RGBA8888)
-                pix = QPixmap.fromImage(qimg)
-                icon = QIcon(pix)
-
-                return ([item, icon])
+                with Image.open(stage.get("path")) as img:
+                    resizeMultiplier = 64 / max(img.width, img.height)
+                    img = img.resize((int(img.width*resizeMultiplier),
+                                     int(img.height*resizeMultiplier)), Image.BILINEAR)
+                    img = img.convert("RGBA")
+                    data = img.tobytes("raw", "RGBA")
+                    qimg = QImage(
+                        data, img.size[0], img.size[1], QImage.Format.Format_RGBA8888).copy()
+                return ([items, qimg])
         except Exception as e:
-            img = QPixmap("./assets/icons/cancel.svg").scaled(32, 32)
-            icon = QIcon(img)
             logger.error(traceback.format_exc())
-            return ([item, icon])
+            return ([items, None])
 
     def LoadStageImageComplete(self, result):
         try:
             if result is not None:
-                if result[0] and result[1]:
-                    result[0].setIcon(result[1])
+                items, qimg = result
+                if qimg is not None:
+                    icon = QIcon(QPixmap.fromImage(qimg))
+                else:
+                    icon = QIcon(QPixmap("./assets/icons/cancel.svg").scaled(32, 32))
+                for item in items:
+                    if item:
+                        item.setIcon(icon)
         except Exception as e:
             logger.error(traceback.format_exc())
             return (None)
@@ -1265,14 +1281,17 @@ class TSHGameAssetManager(QObject):
         except:
             logger.error(traceback.format_exc())
 
-    def GetVariantIconPath(self, variant_codename):
-        game_codename = self.selectedGame.get("codename")
+    def _get_variant_icon_config(self, game_codename):
         if "__alt_" in game_codename:
             game_codename = game_codename.split("__alt_")[0]
-        icon_path, asset_root_path = "", "./user_data/games"
+        if game_codename in self._variant_icon_config_cache:
+            return game_codename, self._variant_icon_config_cache[game_codename]
+
+        asset_root_path = "./user_data/games"
         icon_config_path = f"{asset_root_path}/{game_codename}/variant_icon/config.json"
+        icon_config = None
         if os.path.isfile(icon_config_path):
-            with open(icon_config_path, "rt", encoding="utf-8") as icon_config_file:
+            with open(icon_config_path, "rb") as icon_config_file:
                 try:
                     icon_config = orjson.loads(icon_config_file.read())
                 except Exception as e:
@@ -1281,7 +1300,14 @@ class TSHGameAssetManager(QObject):
                         QApplication.translate("app", "Invalid JSON file"),
                         f"{icon_config_path}\n\n{e}",
                     )
-                    return icon_path
+        self._variant_icon_config_cache[game_codename] = icon_config
+        return game_codename, icon_config
+
+    def GetVariantIconPath(self, variant_codename):
+        game_codename = self.selectedGame.get("codename")
+        game_codename, icon_config = self._get_variant_icon_config(game_codename)
+        icon_path, asset_root_path = "", "./user_data/games"
+        if icon_config:
             extensions = ["png", "jpg", "gif", "webp"]
             for extension in extensions:
                 icon_filename = f"{asset_root_path}/{game_codename}/variant_icon/{icon_config.get('prefix')}{variant_codename}{icon_config.get('postfix')}.{extension}"
@@ -1292,19 +1318,9 @@ class TSHGameAssetManager(QObject):
 
     def GetVariantIconSize(self, variant_codename):
         game_codename = self.selectedGame.get("codename")
+        game_codename, icon_config = self._get_variant_icon_config(game_codename)
         icon_size, asset_root_path = None, "./user_data/games"
-        icon_config_path = f"{asset_root_path}/{game_codename}/variant_icon/config.json"
-        if os.path.isfile(icon_config_path):
-            with open(icon_config_path, "rt", encoding="utf-8") as icon_config_file:
-                try:
-                    icon_config = orjson.loads(icon_config_file.read())
-                except Exception as e:
-                    logger.error(f"JSON error in {icon_config_path}: {e}")
-                    self.signals.json_error.emit(
-                        QApplication.translate("app", "Invalid JSON file"),
-                        f"{icon_config_path}\n\n{e}",
-                    )
-                    return icon_size
+        if icon_config:
             icon_filename = f"{asset_root_path}/{game_codename}/variant_icon/{icon_config.get('prefix')}{variant_codename}{icon_config.get('postfix')}.png"
             if os.path.isfile(icon_filename):
                 icon_size = icon_config.get("image_sizes", {}).get(variant_codename, {}).get("null")
@@ -1312,7 +1328,8 @@ class TSHGameAssetManager(QObject):
 
     def UpdateSkinModel(self):
         self.skinModels = {}
-
+        self._skin_icons_loaded = set()
+        self._skin_load_data = {}
         self.workers = []
 
         for key, character in self.characters.items():
@@ -1381,15 +1398,21 @@ class TSHGameAssetManager(QObject):
                 allItem.append(item)
                 allAssetData.append(assetData)
 
-            worker = Worker(self.LoadSkinImages, *
-                            [allAssetData, allItem, skinModel])
-            worker.signals.result.connect(self.LoadSkinImagesComplete)
-            self.workers.append(worker)
-
+            self._skin_load_data[key] = (allAssetData, allItem, skinModel)
             self.skinModels[key] = skinModel
 
-        for w in self.workers:
-            self.threadpool.start(w)
+    def EnsureSkinIconsLoaded(self, character_key):
+        if not character_key or character_key in self._skin_icons_loaded:
+            return
+        load_data = self._skin_load_data.get(character_key)
+        if not load_data:
+            return
+        self._skin_icons_loaded.add(character_key)
+        allAssetData, allItem, skinModel = load_data
+        worker = Worker(self.LoadSkinImages, *[allAssetData, allItem, skinModel])
+        worker.signals.result.connect(self.LoadSkinImagesComplete)
+        self.workers.append(worker)
+        self.threadpool.start(worker)
 
     def LoadSkinImages(self, allAssetData, allItem, skinModel, progress_callback, cancel_event):
         try:
@@ -1529,11 +1552,9 @@ class TSHGameAssetManager(QObject):
                 img = img.convert("RGBA")
                 data = img.tobytes("raw", "RGBA")
                 qimg = QImage(
-                    data, img.size[0], img.size[1], QImage.Format.Format_RGBA8888)
-                pix = QPixmap.fromImage(qimg)
-                icon = QIcon(pix)
+                    data, img.size[0], img.size[1], QImage.Format.Format_RGBA8888).copy()
 
-                icons.append(icon)
+                icons.append(qimg)
 
             return ([(allItem[i], icons[i]) for i in range(len(allItem))])
         except Exception as e:
@@ -1542,10 +1563,13 @@ class TSHGameAssetManager(QObject):
 
     def LoadSkinImagesComplete(self, results):
         try:
+            if not results:
+                return
             for result in results:
                 if result is not None:
-                    if result[0] and result[1]:
-                        result[0].setIcon(result[1])
+                    item, qimg = result
+                    if item and qimg is not None:
+                        item.setIcon(QIcon(QPixmap.fromImage(qimg)))
         except Exception as e:
             logger.error(traceback.format_exc())
             return (None)
@@ -1574,22 +1598,21 @@ class TSHGameAssetManager(QObject):
 
                     assetPath = f'{self.selectedGame.get("path")}/{assetKey}/'
 
-                    baseName = asset.get(
-                        "prefix", "")+characterCodename+asset.get("postfix", "")
-                    pattern = f"({baseName})([0-9]*)\\.([A-Za-z0-9])"
+                    cache_key = (assetPath, characterCodename)
+                    skinFiles = self._char_skin_files_cache.get(cache_key)
+                    if skinFiles is None:
+                        baseName = asset.get(
+                            "prefix", "")+characterCodename+asset.get("postfix", "")
+                        pattern = re.compile(f"({baseName})([0-9]*)\\.([A-Za-z0-9])")
 
-                    skinFileList = [f for f in os.listdir(
-                        assetPath) if re.match(pattern, f)]
-
-                    skinFiles = {}
-
-                    for f in skinFileList:
-                        skinId = re.search(pattern, f).group(2)
-                        if skinId == "":
-                            skinId = 0
-                        else:
-                            skinId = int(skinId)
-                        skinFiles[skinId] = f
+                        dir_files = self._list_dir_cached(assetPath)
+                        skinFiles = {}
+                        for f in dir_files:
+                            m = pattern.match(f)
+                            if m:
+                                skinId = m.group(2)
+                                skinFiles[0 if skinId == "" else int(skinId)] = f
+                        self._char_skin_files_cache[cache_key] = skinFiles
 
                     if len(skinFiles) > 0:
                         charFiles[assetKey] = {

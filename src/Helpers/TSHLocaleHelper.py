@@ -11,11 +11,17 @@ from src.StateManager import StateManager
 from .TSHDictHelper import deep_clone
 from .TSHDirHelper import TSHResolve
 
-# Import romanizers
-import cutlet
-from pypinyin import pinyin
-import koroman
-from arabic_buckwalter_transliteration.transliteration import arabic_to_buckwalter
+# Romanizers are lazy-imported on first use to avoid loading heavy dictionaries
+# (e.g., cutlet/unidic-lite) at application startup.
+_cutlet_instance = None
+
+
+def _get_cutlet():
+    global _cutlet_instance
+    if _cutlet_instance is None:
+        import cutlet
+        _cutlet_instance = cutlet.Cutlet()
+    return _cutlet_instance
 
 
 class TSHLocaleHelperSignals(QObject):
@@ -117,16 +123,16 @@ class TSHLocaleHelper(QObject):
         if romanized_text:
             languages = TSHLocaleHelper.GetCountrySpokenLanguages(countryCode2)
             if "ja" in languages:
-                katsu = cutlet.Cutlet()
-                romanized_text = katsu.romaji(text)
+                romanized_text = _get_cutlet().romaji(text)
             elif "zh" in languages:
+                from pypinyin import pinyin
                 pinyin_text = pinyin(text)
-                romanized_text = ""
-                for pinyin_character in pinyin_text:
-                    romanized_text = romanized_text + pinyin_character[0]
+                romanized_text = "".join(p[0] for p in pinyin_text)
             elif "ko" in languages:
+                import koroman
                 romanized_text = koroman.romanize(text)
             elif "ar" in languages:
+                from arabic_buckwalter_transliteration.transliteration import arabic_to_buckwalter
                 romanized_text = arabic_to_buckwalter(text)
         return(romanized_text)
 
