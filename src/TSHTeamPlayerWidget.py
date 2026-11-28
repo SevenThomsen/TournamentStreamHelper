@@ -671,7 +671,9 @@ class TSHTeamPlayerWidget(QGroupBox):
             country.setFont(QFont(country.font().family(), 9))
             country.lineEdit().setFont(QFont(country.font().family(), 9))
 
-            country.currentIndexChanged.connect(self.LoadStates)
+            if not getattr(self, "_country_signals_connected", False):
+                country.currentIndexChanged.connect(self.LoadStates)
+                self._country_signals_connected = True
 
             state: QComboBox = self.findChild(QComboBox, "state")
             state.completer().setFilterMode(Qt.MatchFlag.MatchContains)
@@ -730,8 +732,9 @@ class TSHTeamPlayerWidget(QGroupBox):
         characterData = element.currentData()
 
         if characterData:
-            target.setModel(TSHGameAssetManager.instance.skinModels.get(
-                characterData.get("en_name")))
+            en_name = characterData.get("en_name")
+            TSHGameAssetManager.instance.EnsureSkinIconsLoaded(en_name)
+            target.setModel(TSHGameAssetManager.instance.skinModels.get(en_name))
         else:
             target.setModel(QStandardItemModel())
 
@@ -775,21 +778,14 @@ class TSHTeamPlayerWidget(QGroupBox):
                 self.Clear(no_mains=no_mains)
 
             # Load player data from DB; will be overwriten by incoming data
-            if not dontLoadFromDB and TSHPlayerDB.model is not None:
+            if not dontLoadFromDB and TSHPlayerDB.database:
                 tag = data.get(
                     "prefix")+" "+data.get("gamerTag") if data.get("prefix") else data.get("gamerTag")
 
-                for i in range(TSHPlayerDB.model.rowCount()):
-                    item = TSHPlayerDB.model.item(
-                        i).data(Qt.ItemDataRole.UserRole)
-
-                    dbTag = item.get(
-                        "prefix")+" "+item.get("gamerTag") if item.get("prefix") else item.get("gamerTag")
-
-                    if tag == dbTag:
-                        self.SetData(item, dontLoadFromDB=True,
-                                     clear=False, no_mains=no_mains)
-                        break
+                item = TSHPlayerDB.database.get(tag)
+                if item is not None:
+                    self.SetData(item, dontLoadFromDB=True,
+                                 clear=False, no_mains=no_mains)
 
             name = self.findChild(QWidget, "name")
             if data.get("gamerTag") and data.get("gamerTag") != name.text():

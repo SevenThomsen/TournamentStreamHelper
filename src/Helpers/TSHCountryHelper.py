@@ -29,10 +29,10 @@ class TSHCountryHelperSignals(QObject):
 class TSHCountryHelper(QObject):
     instance: "TSHCountryHelper" = None
 
-    countries_json = {}
     countries = {}
     cities = {}
     countryModel = None
+    _countries_loaded = False
     signals = TSHCountryHelperSignals()
 
     def __init__(self) -> None:
@@ -69,7 +69,7 @@ class TSHCountryHelper(QObject):
         ).exec()
 
         logger.info("Updating data_countries file...")
-        TSHCountryHelper.LoadCountries()
+        TSHCountryHelper.LoadCountries(force=True)
         logger.info("data_countries file updated.")
 
     def remove_accents_lower(input_str):
@@ -99,12 +99,15 @@ class TSHCountryHelper(QObject):
         
         return data
 
-    def LoadCountries():
+    def LoadCountries(force=False):
+        if TSHCountryHelper._countries_loaded and not force:
+            return
         try:
-            f = open("./assets/countries+states+cities.json",
-                     'r', encoding='utf-8')
-            countries_json = orjson.loads(f.read())
-            TSHCountryHelper.countries_json = countries_json
+            with open("./assets/countries+states+cities.json", 'rb') as f:
+                countries_json = orjson.loads(f.read())
+
+            TSHCountryHelper.countries = {}
+            TSHCountryHelper.cities = {}
 
             # Setup countries - states
             for c in countries_json:
@@ -182,14 +185,24 @@ class TSHCountryHelper(QObject):
 
             # Setup cities - states for reverse search
             for country in countries_json:
-                for state in country.get("states"):
-                    for c in state["cities"]:
-                        if country["iso2"] not in TSHCountryHelper.cities:
-                            TSHCountryHelper.cities[country["iso2"]] = {}
+                iso2 = country.get("iso2")
+                if not iso2:
+                    continue
+                city_map = TSHCountryHelper.cities.setdefault(iso2, {})
+                for state in country.get("states", ()):
+                    state_iso2 = state.get("iso2")
+                    if not state_iso2:
+                        continue
+                    interned_state = sys.intern(str(state_iso2))
+                    for c in state.get("cities", ()):
                         city_name = TSHCountryHelper.remove_accents_lower(
                             c["name"])
-                        if city_name not in TSHCountryHelper.cities[country["iso2"]]:
-                            TSHCountryHelper.cities[country["iso2"]][city_name] = state["iso2"]
+                        if city_name not in city_map:
+                            city_map[city_name] = interned_state
+
+            # Allow the large parsed JSON tree to be garbage-collected immediately.
+            del countries_json
+            TSHCountryHelper._countries_loaded = True
 
             TSHCountryHelper.signals.countriesUpdated.emit()
 
@@ -225,7 +238,6 @@ class TSHCountryHelper(QObject):
                 item.setData(flag[:-4], Qt.ItemDataRole.EditRole)
                 TSHCountryHelper.countryModel.appendRow(item)
         except:
-            TSHCountryHelper.countries_json = {}
             logger.error(traceback.format_exc())
 
     def FindState(countryCode, city):
