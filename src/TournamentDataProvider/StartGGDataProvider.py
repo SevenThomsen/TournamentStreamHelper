@@ -48,6 +48,7 @@ class StartGGDataProvider(TournamentDataProvider):
         super().__init__(url, threadpool, tshTdp)
         self.name = "StartGG"
         self._mains_cache = {}
+        self.player_seeds = {}
 
     # Queries the provided URL until a proper 200 status code has been provided back
     #
@@ -1166,7 +1167,7 @@ class StartGGDataProvider(TournamentDataProvider):
                 teamData = {
                     "teamName": entrant.get("name", ""),
                     "losers": losers,
-                    "seed": entrant.get("initialSeed", 889977666),
+                    "seed": ((entrant.get("seeds") or [{}])[0].get("seedNum") or entrant.get("initialSeed", 0)),
                     "player": {}
                 }
 
@@ -1940,6 +1941,8 @@ class StartGGDataProvider(TournamentDataProvider):
             logger.error(traceback.format_exc())
 
     def ProcessEntrantData(entrant, setData=[]):
+        if not entrant:
+            return {}
         player = entrant.get("player")
         user = entrant.get("user")
 
@@ -1956,25 +1959,31 @@ class StartGGDataProvider(TournamentDataProvider):
             sets = []
 
             if not setData:
-                sets = deep_get(player, "sets.nodes", [])
+                sets = deep_get(player, "sets.nodes", []) or []
             else:
-                sets = setData
+                sets = setData or []
 
             playerId = player.get("id")
 
             if len(sets) > 0:
                 for _set in sets:
+                    if not _set:
+                        continue
                     games = _set.get("games", [])
                     if games and len(games) > 0:
                         for game in games:
+                            if not game:
+                                continue
                             selections = game.get("selections", [])
                             if selections:
                                 for selection in selections:
-                                    participants = selection.get(
-                                        "entrant", {}).get("participants", [])
+                                    if not selection:
+                                        continue
+                                    participants = (selection.get(
+                                        "entrant") or {}).get("participants") or []
                                     if len(participants) > 0:
-                                        participantId = participants[0].get(
-                                            "player", {}).get("id", None)
+                                        participantId = (participants[0].get(
+                                            "player") or {}).get("id", None)
                                         if participantId and participantId == playerId:
                                             playerSelections[selection.get(
                                                 "selectionValue")] += 1
@@ -1986,7 +1995,7 @@ class StartGGDataProvider(TournamentDataProvider):
 
         if user:
             playerData["id"] = [
-                player.get("id"),
+                player.get("id") if player else None,
                 user.get("id")
             ]
 
@@ -1994,17 +2003,15 @@ class StartGGDataProvider(TournamentDataProvider):
                 playerData["startgg_user_slug"] = user.get("slug")
 
             if user.get("authorizations"):
-                if len(user.get("authorizations", [])) > 0:
-                    playerData["twitter"] = user.get("authorizations", [])[
-                        0].get("externalUsername")
+                if len(user.get("authorizations") or []) > 0:
+                    playerData["twitter"] = (user.get("authorizations")[0] or {}).get("externalUsername")
 
             if user.get("genderPronoun"):
                 playerData["pronoun"] = user.get(
                     "genderPronoun")
 
-            if len(user.get("images", [])) > 0:
-                playerData["avatar"] = user.get("images")[
-                    0].get("url")
+            if len(user.get("images") or []) > 0:
+                playerData["avatar"] = (user.get("images")[0] or {}).get("url")
 
             if user.get("location"):
                 # Country to country code
@@ -2049,7 +2056,7 @@ class StartGGDataProvider(TournamentDataProvider):
                     playerData["mains"] = {}
         if "id" not in playerData:
             playerData["id"] = [
-                player.get("id"),
+                player.get("id") if player else None,
                 0
             ]
 
@@ -2113,7 +2120,7 @@ class StartGGDataProvider(TournamentDataProvider):
                 mains.append([mapped[0]])
         return {gameCodename: mains} if mains else {}
 
-    def GetStandings(self, playerNumber, progress_callback, cancel_event):
+    def GetStandings(self, playerNumber, progress_callback=None, cancel_event=None):
         try:
             eventSlug = self.url.split("start.gg/")[1]
 
@@ -2137,7 +2144,7 @@ class StartGGDataProvider(TournamentDataProvider):
                 )
 
                 newStandings = deep_get(
-                    data, "data.event.standings.nodes", [])
+                    data, "data.event.standings.nodes", []) or []
                 standings.extend(newStandings)
 
                 if progress_callback:
@@ -2146,10 +2153,14 @@ class StartGGDataProvider(TournamentDataProvider):
             teams = []
 
             for standing in standings:
+                if not standing:
+                    continue
                 team = {}
                 logger.info(standing)
 
-                participants = deep_get(standing, "entrant.participants")
+                participants = deep_get(standing, "entrant.participants") or []
+                if not participants:
+                    continue
 
                 if len(participants) > 1:
                     team["name"] = deep_get(standing, "entrant.name")
@@ -2158,15 +2169,20 @@ class StartGGDataProvider(TournamentDataProvider):
                 team["wins"] = deep_get(standing, "setRecordWithoutByes.wins", 0)
                 team["losses"] = deep_get(standing, "setRecordWithoutByes.losses", 0)
                 team["winPercentage"] = deep_get(standing, "setRecordWithoutByes.winPercentage", "N/A")
+                seed = deep_get(standing, "entrant.initialSeedNum", 0)
 
                 for entrant in participants:
-                    team["players"].append(StartGGDataProvider.ProcessEntrantData(
-                        entrant, deep_get(standing, "entrant.paginatedSets.nodes")))
+                    pData = StartGGDataProvider.ProcessEntrantData(
+                        entrant, deep_get(standing, "entrant.paginatedSets.nodes"))
+                    if seed:
+                        pData["seed"] = seed
+                    team["players"].append(pData)
 
                 teams.append(team)
-            return (teams)
+            return teams
         except Exception as e:
             logger.error(traceback.format_exc())
+            return []
 
     def GetFutureMatch(self, matchId, progress_callback, cancel_event):
         data = self.QueryRequests(
@@ -2222,6 +2238,8 @@ class StartGGDataProvider(TournamentDataProvider):
         return sets_
 
     def GetRealEventURL(self, url):
+        if url:
+            url = url.strip().split("?")[0].split("#")[0].rstrip("/")
         matches = re.match(
                 ".*start.gg/admin/tournament/[^/]*/brackets/([^/]*)", url)
         if matches: 

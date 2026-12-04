@@ -124,7 +124,10 @@ class TSHPlayerDB:
                             dbMains[game] = newMains
 
                         if SettingsManager.Get("general.disable_overwrite", False):
+                            seed = player.get("seed")
                             TSHPlayerDB.database[tag] = player | TSHPlayerDB.database[tag]
+                            if seed is not None:
+                                TSHPlayerDB.database[tag]["seed"] = seed
                         else:
                             TSHPlayerDB.database[tag].update(player)
                         TSHPlayerDB.database[tag]["mains"] = dbMains

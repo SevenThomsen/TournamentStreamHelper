@@ -150,20 +150,37 @@ class TSHPlayerListWidget(QDockWidget):
         messagebox.exec()
 
     def LoadFromStandings(self, data):
+        if data is None or len(data) == 0:
+            logger.warning("LoadFromStandings: no standings data returned")
+            QMessageBox.information(
+                self,
+                QApplication.translate("app", "Load tournament standings"),
+                QApplication.translate(
+                    "app",
+                    "No tournament standings could be loaded. Make sure a tournament is loaded and standings are available."
+                )
+            )
+            return
+
         with StateManager.SaveBlock():
-            if data is not None and len(data) > 0:
-                playerNumber = len(data[0].get("players"))
+            playerNumber = len(data[0].get("players") or [])
+            if playerNumber > 0:
+                self.playerPerTeam.blockSignals(True)
+                self.playerPerTeam.setValue(playerNumber)
+                self.playerPerTeam.blockSignals(False)
                 self.playerList.SetPlayersPerTeam(playerNumber)
 
-                self.slotNumber.setValue(len(data))
-                self.slotNumber.valueChanged.emit(len(data))
+            self.slotNumber.blockSignals(True)
+            self.slotNumber.setValue(len(data))
+            self.slotNumber.blockSignals(False)
+            self.playerList.SetSlotNumber(len(data))
 
-                for i, slot in enumerate(self.playerList.slotWidgets):
-                    try:
-                        slot.SetTeamData(data[i])
-                    except:
-                        slot.Clear()
-                        logger.error(traceback.format_exc())
+            for i, slot in enumerate(self.playerList.slotWidgets):
+                try:
+                    slot.SetTeamData(data[i])
+                except:
+                    slot.Clear()
+                    logger.error(traceback.format_exc())
 
     def SetDefaultsFromAssets(self):
         if StateManager.Get(f'game.defaults'):

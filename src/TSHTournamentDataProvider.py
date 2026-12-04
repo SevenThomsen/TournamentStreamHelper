@@ -124,33 +124,7 @@ class TSHTournamentDataProvider(QObject):
             TSHGameAssetManager.instance.LoadGameAssets(0)
 
     def SetTournamentSignal(self, url, initialLoading=False):
-        if self.provider and self.provider.url == url:
-            return
-
-        if url is not None and "start.gg" in url:
-            TSHTournamentDataProvider.instance.provider = StartGGDataProvider(
-                url, self.threadPool, self)
-        elif url is not None and "parry.gg" in url:
-            TSHTournamentDataProvider.instance.provider = ParryGGDataProvider(
-                url, self.threadPool, self)
-        else:
-            logger.error("Unsupported provider...")
-            TSHTournamentDataProvider.instance.provider = None
-
-        SettingsManager.Set("TOURNAMENT_URL", url)
-
-        if self.provider is not None:
-            self.GetTournamentData(initialLoading=initialLoading)
-            self.GetTournamentPhases()
-
-            TSHTournamentDataProvider.instance.provider.GetEntrants()
-            TSHTournamentDataProvider.instance.signals.tournament_changed.emit()
-        else:
-            TSHTournamentDataProvider.instance.signals.tournament_data_updated.emit({
-            })
-            TSHTournamentDataProvider.instance.signals.tournament_phases_updated.emit([
-            ])
-            TSHTournamentDataProvider.instance.signals.tournament_changed.emit()
+        self.SetTournament(url, initialLoading=initialLoading)
 
     def SetStartggEventSlug(self, mainWindow):
         inp = QDialog(mainWindow)
@@ -255,8 +229,11 @@ class TSHTournamentDataProvider(QObject):
             TSHTournamentDataProvider.instance.signals.user_updated.emit()
 
     def GetTournamentData(self, initialLoading=False):
+        if not self.provider:
+            return
         worker = Worker(self.provider.GetTournamentData)
         worker.signals.result.connect(lambda tournamentData: [
+            (tournamentData := tournamentData or {}),
             tournamentData.update({"initial_load": initialLoading}),
             TSHTournamentDataProvider.instance.signals.tournament_data_updated.emit(
                 tournamentData)
@@ -401,6 +378,10 @@ class TSHTournamentDataProvider(QObject):
         self.threadPool.start(worker)
 
     def GetStandings(self, playerNumber, callback):
+        if not self.provider:
+            logger.warning("GetStandings called with no active tournament provider")
+            callback.emit(None)
+            return
         worker = Worker(self.provider.GetStandings, **{
             "playerNumber": playerNumber
         })

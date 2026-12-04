@@ -168,13 +168,13 @@ class TSHTournamentInfoWidget(QDockWidget):
 
                 if widget and data[key] is not None:
                     if type(widget) == QLineEdit:
-                        widget.setText(data[key])
+                        widget.setText(str(data[key]))
                         widget.editingFinished.emit()
 
                     if type(widget) == QSpinBox:
-                        widget.setValue(data[key])
+                        widget.setValue(int(data[key]))
 
-                    if type(widget) == QDateEdit:
+                    if type(widget) == QDateEdit and data[key] != "":
                         # This is how to put a date into QDateEdit Element using a timestamp
                         #        aTime = '2018-07-24 19:24:11.272000'
                         unix_timestamp = float(data[key])
@@ -191,8 +191,8 @@ class TSHTournamentInfoWidget(QDockWidget):
                     exceptions = ["endAt", "eventStartAt", "eventEndAt"]
                     info = data.get(key)
 
-                    if key in exceptions and data.get(key) != "":
-                        unix_timestamp = float(data[key])
+                    if key in exceptions and info not in (None, ""):
+                        unix_timestamp = float(info)
                         local_datetime = time.strftime("%x", time.localtime(
                             unix_timestamp))
                         info = local_datetime

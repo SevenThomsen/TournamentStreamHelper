@@ -772,7 +772,10 @@ class TSHScoreboardPlayerWidget(QGroupBox):
                     self.SetData(item, dontLoadFromDB=True,
                                  clear=False, no_mains=no_mains)
                     if SettingsManager.Get("general.disable_overwrite", False):
+                        incoming_seed = data.get("seed")
                         data = data | item
+                        if incoming_seed is not None:
+                            data["seed"] = incoming_seed
 
             # Provider-side lazy enrichment (e.g. parry → mains from a
             # linked start.gg account). No-op for providers that don't
@@ -931,11 +934,12 @@ class TSHScoreboardPlayerWidget(QGroupBox):
                             if variant_element.currentIndex() != variantIndex:
                                 variant_element.setCurrentIndex(variantIndex)
 
-            if data.get("seed") is not None:
-                if data.get("seed") > 0:
+            if "seed" in data:
+                if data.get("seed") is not None and data.get("seed") > 0:
                     StateManager.Set(f"{self.path}.seed", data.get("seed"))
                     self.findChild(QSpinBox, "seed").setValue(int(data.get("seed")))
                 else:
+                    StateManager.Set(f"{self.path}.seed", 0)
                     self.findChild(QSpinBox, "seed").setValue(0)
             if data.get("wins") is not None:
                 StateManager.Set(f"{self.path}.wins", data.get("wins"))
