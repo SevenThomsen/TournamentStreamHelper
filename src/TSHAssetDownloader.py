@@ -32,6 +32,12 @@ class TSHAssetDownloader(QObject):
         super().__init__()
         self.threadpool = QThreadPool()
         self.signals = TSHAssetDownloaderSignals()
+        self.gameIconCache = {}
+        self._pendingGameIcons = {}
+        self._downloadDialogSession = 0
+        self._iconFlushTimer = QTimer(self)
+        self._iconFlushTimer.setSingleShot(True)
+        self._iconFlushTimer.timeout.connect(self._FlushPendingGameIcons)
 
     def UiMounted(self):
         self.iconUpdateAvailable = QIcon('assets/icons/update_available.svg')
@@ -98,13 +104,12 @@ class TSHAssetDownloader(QObject):
         if main_window is not None:
             main_window.setEnabled(False)
 
+        self._downloadDialogSession += 1
+        self._pendingGameIcons.clear()
+        self._iconFlushTimer.stop()
+        currentSession = self._downloadDialogSession
+
         self.select = QComboBox()
-        selectProxy = QSortFilterProxyModel()
-        selectProxy.setSortCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        selectProxy.setSourceModel(self.select.model())
-        self.select.model().setParent(selectProxy)
-        selectProxy.setSortCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self.select.setModel(selectProxy)
         self.select.setEditable(True)
         self.select.completer().setFilterMode(Qt.MatchFlag.MatchContains)
         self.select.completer().setCompletionMode(QCompleter.PopupCompletion)
@@ -120,6 +125,21 @@ class TSHAssetDownloader(QObject):
         view.setIconSize(QSize(64, 64))
         view.setStyleSheet("QListView::item { height: 32px; }")
         self.select.setView(view)
+
+        class _PopupHideFilter(QObject):
+            def __init__(self, on_hide, parent=None):
+                super().__init__(parent)
+                self._on_hide = on_hide
+
+            def eventFilter(self, obj, event):
+                if event.type() == QEvent.Type.Hide:
+                    QTimer.singleShot(0, self._on_hide)
+                return False
+
+        popupFilter = _PopupHideFilter(self._FlushPendingGameIcons, self.select)
+        view.installEventFilter(popupFilter)
+        if self.select.completer() and self.select.completer().popup():
+            self.select.completer().popup().installEventFilter(popupFilter)
 
         model = QStandardItemModel()
 
@@ -151,12 +171,14 @@ class TSHAssetDownloader(QObject):
         downloadList.setItemDelegate(delegate)
 
         for i, game in enumerate(assets):
+            cachedIcon = self.gameIconCache.get(game)
             self.select.addItem(
-                QIcon(), assets[game]["name"], i)
+                cachedIcon if cachedIcon is not None else QIcon(), assets[game]["name"], i)
 
-            worker = Worker(self.DownloadGameIcon, *[game], i)
-            worker.signals.result.connect(self.DownloadGameIconComplete)
-            self.threadpool.start(worker)
+            if cachedIcon is None:
+                worker = Worker(self.DownloadGameIcon, *[game], i, currentSession)
+                worker.signals.result.connect(self.DownloadGameIconComplete)
+                self.threadpool.start(worker)
 
         self.select.model().sort(0)
 
@@ -300,6 +322,17 @@ class TSHAssetDownloader(QObject):
         TSHGameAssetManager.instance.signals.onLoadAssets.connect(
             ReloadGameAssets)
 
+        def _cleanup_on_close():
+            try:
+                TSHGameAssetManager.instance.signals.onLoadAssets.disconnect(
+                    ReloadGameAssets)
+            except (RuntimeError, TypeError):
+                pass
+            self._iconFlushTimer.stop()
+            self._pendingGameIcons.clear()
+
+        self.preDownloadDialogue.finished.connect(_cleanup_on_close)
+
         btOk = QPushButton(QApplication.translate("app", "Download"))
         self.preDownloadDialogue.layout().addWidget(btOk)
 
@@ -365,14 +398,14 @@ class TSHAssetDownloader(QObject):
             messagebox.exec()
         return assets
 
-    def DownloadGameIcon(self, game_code, index, progress_callback, cancel_event):
+    def DownloadGameIcon(self, game_code, index, session_id, progress_callback, cancel_event):
         try:
             # Try getting logo_small
             response = requests.get(
                 f"https://raw.githubusercontent.com/joaorb64/StreamHelperAssets/main/games/{game_code}/base_files/logo_small.png")
             response.raise_for_status()
             data = response.content
-            return ([index, data])
+            return (session_id, game_code, index, data)
         except Exception as e1:
             logger.error(traceback.format_exc())
             try:
@@ -381,26 +414,68 @@ class TSHAssetDownloader(QObject):
                     f"https://raw.githubusercontent.com/joaorb64/StreamHelperAssets/main/games/{game_code}/base_files/logo.png")
                 response.raise_for_status()
                 data = response.content
-                return ([index, data])
+                return (session_id, game_code, index, data)
             except Exception as e2:
                 # All options failed
                 logger.error(traceback.format_exc())
-                return (None)
+                return None
+
+    def _IsSelectPopupVisible(self):
+        try:
+            if not hasattr(self, "select") or self.select is None:
+                return False
+            if self.select.view() and self.select.view().isVisible():
+                return True
+            if self.select.completer() and self.select.completer().popup() and self.select.completer().popup().isVisible():
+                return True
+        except RuntimeError:
+            return False
+        return False
+
+    @assert_gui_thread
+    def _FlushPendingGameIcons(self):
+        if not self._pendingGameIcons:
+            return
+        if self._IsSelectPopupVisible():
+            return
+        try:
+            if not hasattr(self, "select") or self.select is None:
+                self._pendingGameIcons.clear()
+                return
+            model = self.select.model()
+            if model is None:
+                self._pendingGameIcons.clear()
+                return
+            pending = dict(self._pendingGameIcons)
+            self._pendingGameIcons.clear()
+            for i in range(model.rowCount()):
+                user_idx = model.index(i, 0).data(Qt.ItemDataRole.UserRole)
+                if user_idx in pending:
+                    self.select.setItemIcon(i, pending[user_idx])
+        except RuntimeError:
+            self._pendingGameIcons.clear()
+        except Exception:
+            logger.error(traceback.format_exc())
 
     @assert_gui_thread
     def DownloadGameIconComplete(self, result):
         try:
             if result is not None:
+                session_id, game_code, index, raw_data = result
                 pix = QPixmap()
-                pix.loadFromData(result[1], "png")
+                pix.loadFromData(raw_data, "png")
                 pix = pix.scaledToWidth(
                     64, Qt.TransformationMode.SmoothTransformation)
-                for i in range(self.select.model().rowCount()):
-                    if self.select.model().index(i, 0).data(Qt.ItemDataRole.UserRole) == result[0]:
-                        self.select.setItemIcon(i, QIcon(pix))
+                icon = QIcon(pix)
+                self.gameIconCache[game_code] = icon
+                if session_id != self._downloadDialogSession:
+                    return
+                self._pendingGameIcons[index] = icon
+                if not self._IsSelectPopupVisible() and not self._iconFlushTimer.isActive():
+                    self._iconFlushTimer.start(150)
         except Exception as e:
             logger.error(traceback.format_exc())
-            return (None)
+            return None
 
     def DownloadAssetsWorker(self, files, progress_callback, cancel_event):
         totalSize = sum(sum(f["size"] for f in fileList) for fileList in files)

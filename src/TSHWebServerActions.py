@@ -605,6 +605,7 @@ class WebServerActions(QThread):
                         continue
             
             if "start.gg" in url:
+                url = url.strip().split("?")[0].split("#")[0].rstrip("/")
                 matches = re.match(
                     "(.*start.gg/tournament/[^/]*/event[s]?/[^/]*)", url)
                 if matches:
