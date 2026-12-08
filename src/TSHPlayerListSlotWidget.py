@@ -33,24 +33,37 @@ class TSHPlayerListSlotWidget(QGroupBox):
         slotNameLabel.setMinimumWidth(slotNameLabel.maximumWidth())
         slotNameWidget.layout().addWidget(slotNameLabel)
         slotNameWidget.layout().addWidget(self.slotName)
+
+        self.btMoveUp = QPushButton()
+        self.btMoveUp.setFixedSize(24, 24)
+        self.btMoveUp.setIcon(QIcon("./assets/icons/arrow_up.svg"))
+        self.btMoveUp.clicked.connect(lambda x=None: self.playerList.MoveSlotUp(self))
+        slotNameWidget.layout().addWidget(self.btMoveUp)
+
+        self.btMoveDown = QPushButton()
+        self.btMoveDown.setFixedSize(24, 24)
+        self.btMoveDown.setIcon(QIcon("./assets/icons/arrow_down.svg"))
+        self.btMoveDown.clicked.connect(lambda x=None: self.playerList.MoveSlotDown(self))
+        slotNameWidget.layout().addWidget(self.btMoveDown)
+
         self.layout().addWidget(slotNameWidget)
 
         self.scoreWidget = QWidget()
         self.scoreWidget.setLayout(QHBoxLayout())
         scoreLabel = QLabel()
         scoreLabel.setText(QApplication.translate("app", "Score"))
-        score = QSpinBox()
-        score.setMaximum(999999)
+        self.score = QSpinBox()
+        self.score.setMaximum(999999)
         self.scoreWidget.layout().addWidget(scoreLabel)
-        self.scoreWidget.layout().addWidget(score)
-        score.editingFinished.connect(
+        self.scoreWidget.layout().addWidget(self.score)
+        self.score.editingFinished.connect(
             lambda: [
                 StateManager.Set(
-                    f"{self.base}.slot.{self.index}.score", score.value())
+                    f"{self.base}.slot.{self.index}.score", self.score.value())
             ]
         )
         self.layout().addWidget(self.scoreWidget)
-        score.editingFinished.emit()
+        self.score.editingFinished.emit()
         self.scoreWidget.setVisible(False)
         scoreLabel.setMaximumWidth(slotNameLabel.maximumWidth())
         scoreLabel.setMinimumWidth(scoreLabel.maximumWidth())
@@ -98,10 +111,8 @@ class TSHPlayerListSlotWidget(QGroupBox):
 
             index = len(self.playerWidgets)-1
 
-            p.btMoveUp.clicked.connect(lambda x=None, index=index, p=p: p.SwapWith(
-                self.playerWidgets[max(0, self.playerWidgets.index(p) - 1)]))
-            p.btMoveDown.clicked.connect(lambda x=None, index=index, p=p: p.SwapWith(
-                self.playerWidgets[min(len(self.playerWidgets) - 1, self.playerWidgets.index(p) + 1)]))
+            p.btMoveUp.clicked.connect(lambda x=None, p=p: self._MovePlayerUp(p))
+            p.btMoveDown.clicked.connect(lambda x=None, p=p: self._MovePlayerDown(p))
 
             p.instanceSignals.dataChanged.connect(
                 self.ChildDataChangedEmit)
@@ -112,6 +123,59 @@ class TSHPlayerListSlotWidget(QGroupBox):
             self.playerWidgets.remove(p)
             StateManager.Unset(p.path)
             p.deleteLater()
+
+    def _MovePlayerUp(self, player):
+        if len(self.playerWidgets) > 1:
+            idx = self.playerWidgets.index(player)
+            if idx > 0:
+                player.SwapWith(self.playerWidgets[idx - 1])
+        else:
+            self.playerList.MoveSlotUp(self)
+
+    def _MovePlayerDown(self, player):
+        if len(self.playerWidgets) > 1:
+            idx = self.playerWidgets.index(player)
+            if idx < len(self.playerWidgets) - 1:
+                player.SwapWith(self.playerWidgets[idx + 1])
+        else:
+            self.playerList.MoveSlotDown(self)
+
+    def SwapWith(self, other: "TSHPlayerListSlotWidget"):
+        if self == other:
+            return
+        with StateManager.SaveBlock():
+            self.childDataChangedLock = True
+            other.childDataChangedLock = True
+            try:
+                tmpName = self.slotName.text()
+                self.slotName.setText(other.slotName.text())
+                other.slotName.setText(tmpName)
+                self.slotName.editingFinished.emit()
+                other.slotName.editingFinished.emit()
+
+                tmpScore = self.score.value()
+                self.score.setValue(other.score.value())
+                other.score.setValue(tmpScore)
+                self.score.editingFinished.emit()
+                other.score.editingFinished.emit()
+
+                for field in ("wins", "loses", "winPercentage"):
+                    tmpVal = StateManager.Get(f"{self.base}.slot.{self.index}.{field}")
+                    StateManager.Set(
+                        f"{self.base}.slot.{self.index}.{field}",
+                        StateManager.Get(f"{other.base}.slot.{other.index}.{field}")
+                    )
+                    StateManager.Set(
+                        f"{other.base}.slot.{other.index}.{field}",
+                        tmpVal
+                    )
+
+                for i, pw in enumerate(self.playerWidgets):
+                    if i < len(other.playerWidgets):
+                        pw.SwapWith(other.playerWidgets[i])
+            finally:
+                self.childDataChangedLock = False
+                other.childDataChangedLock = False
 
     def ChildDataChangedEmit(self):
         if not self.childDataChangedLock:
