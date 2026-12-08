@@ -109,6 +109,27 @@ class TSHPlayerList(QWidget):
 
         self.signals.DataChanged.emit()
 
+    def MoveSlotUp(self, slot: TSHPlayerListSlotWidget):
+        index = self.slotWidgets.index(slot)
+        if index > 0:
+            self.SwapSlots(index, index - 1)
+
+    def MoveSlotDown(self, slot: TSHPlayerListSlotWidget):
+        index = self.slotWidgets.index(slot)
+        if index < len(self.slotWidgets) - 1:
+            self.SwapSlots(index, index + 1)
+
+    def SwapSlots(self, index1: int, index2: int):
+        if index1 == index2:
+            return
+        with StateManager.SaveBlock():
+            self.childDataChangedLock = True
+            try:
+                self.slotWidgets[index1].SwapWith(self.slotWidgets[index2])
+            finally:
+                self.childDataChangedLock = False
+            self.signals.DataChanged.emit()
+
     def SetCharactersPerPlayer(self, value):
         # logger.info("TSHPlayerList#SetCharactersPerPlayer")
         self.charactersPerPlayer = value

@@ -84,6 +84,11 @@ class TSHCommentaryWidget(QDockWidget):
             action.toggled.connect(
                 lambda toggled, action=action, element=element: self.ToggleElements(action, element[1]))
         
+        self.btSwapComms = QPushButton(QApplication.translate("app", "Swap commentators"))
+        self.btSwapComms.setIcon(QIcon('assets/icons/swap.svg'))
+        self.btSwapComms.clicked.connect(self.SwapCommentators)
+        row.layout().addWidget(self.btSwapComms)
+
         row.layout().addWidget(self.eyeBt)
         col.layout().addWidget(row)
 
@@ -164,6 +169,16 @@ class TSHCommentaryWidget(QDockWidget):
             for k in list(StateManager.Get(f'commentary').keys()):
                 if not k.isnumeric() or (k.isnumeric() and int(k) > number):
                     StateManager.Unset(f'commentary.{k}')
+
+        self.btSwapComms.setEnabled(len(self.commentaryWidgets) >= 2)
+
+    def SwapCommentators(self):
+        count = len(self.commentaryWidgets)
+        if count < 2:
+            return
+        with StateManager.SaveBlock():
+            for i in range(count // 2):
+                self.SwapComms(i, count - 1 - i)
 
     def MoveUp(self, index):
         if index > 0:
